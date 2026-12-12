@@ -358,12 +358,15 @@ vaciar_cache_galah() {
 
 # Carga el modelo en memoria antes de medir, para que la primera prueba no pague la carga
 precargar_modelo() {
-  echo "  Cargando el modelo en memoria (con CPU puede tardar un par de minutos)..."
-  if $DC exec -T ollama ollama run ibertex-llm "ok" >/dev/null 2>&1 </dev/null; then
-    ok "modelo cargado"
-  else
-    warn "no se pudo precargar el modelo; la primera prueba tardará más"
-  fi
+  local pid t0 secs
+  timeout 600 $DC exec -T ollama ollama run ibertex-llm "ok" >/dev/null 2>&1 </dev/null &
+  pid=$!; t0=$(date +%s)
+  while kill -0 "$pid" 2>/dev/null; do
+    printf '\r  Cargando el modelo en memoria... %3d s' "$(( $(date +%s) - t0 ))"; sleep 1
+  done
+  secs=$(( $(date +%s) - t0 )); printf '\r%*s\r' 50 ''
+  if wait "$pid"; then ok "modelo cargado (${secs} s)"
+  else warn "no se pudo precargar el modelo; la primera prueba tardará más"; fi
 }
 
 interactuar() {
