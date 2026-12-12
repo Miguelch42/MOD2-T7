@@ -194,18 +194,91 @@ in_attacker() {
   $DC exec -T -e COLOR="$color" -e COLUMNS="$cols" -e INTERACT_TIMEOUT="$tmax" attacker "$@"
 }
 
+# ------------------------------------------------ instalación de Docker y Compose
+interactive() { [ -t 0 ] && [ "${NONINTERACTIVE:-0}" = 0 ]; }
+ask_yes() { local c; interactive || return 1; read -rp "  $1 [S/n]: " c; [[ "${c:-s}" =~ ^[sS] ]]; }
+start_docker() {
+  if [ -d /run/systemd/system ]; then sudo systemctl enable --now docker; else sudo service docker start; fi
+}
+
+# Docker Engine con el script oficial (Ubuntu, Debian, Fedora, CentOS/RHEL, Raspbian...).
+install_docker() {
+  command -v curl >/dev/null || {
+    if command -v apt-get >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq curl
+    elif command -v dnf >/dev/null; then sudo dnf install -y curl
+    else fail "instala curl y vuelve a intentarlo"; return 1; fi
+  }
+  if command -v pacman >/dev/null; then
+    sudo pacman -S --noconfirm --needed docker docker-compose docker-buildx || return 1
+  elif command -v zypper >/dev/null; then
+    sudo zypper --non-interactive install docker docker-compose docker-buildx || return 1
+  else
+    curl -fsSL https://get.docker.com | sudo sh || return 1
+  fi
+  start_docker
+  sudo usermod -aG docker "$USER"
+}
+
+# Plugin de Compose v2: primero el paquete de la distribución y, si no hay, el binario oficial.
+COMPOSE_FALLBACK=v2.32.4
+install_compose() {
+  if command -v apt-get >/dev/null; then
+    sudo apt-get update -qq
+    sudo apt-get install -y -qq docker-compose-plugin 2>/dev/null || sudo apt-get install -y -qq docker-compose-v2 2>/dev/null
+  elif command -v dnf >/dev/null; then sudo dnf install -y docker-compose-plugin 2>/dev/null
+  elif command -v pacman >/dev/null; then sudo pacman -S --noconfirm --needed docker-compose
+  elif command -v zypper >/dev/null; then sudo zypper --non-interactive install docker-compose
+  fi
+  docker compose version >/dev/null 2>&1 && return 0
+  local arch; case "$(uname -m)" in x86_64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) fail "arquitectura $(uname -m) no soportada"; return 1 ;; esac
+  echo "  Instalando el binario oficial de Compose $COMPOSE_FALLBACK..."
+  sudo mkdir -p /usr/local/lib/docker/cli-plugins &&
+  sudo curl -fsSL "https://github.com/docker/compose/releases/download/$COMPOSE_FALLBACK/docker-compose-linux-$arch" \
+       -o /usr/local/lib/docker/cli-plugins/docker-compose &&
+  sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+}
+
 # --------------------------------------------------------------- 1 requisitos
 requisitos() {
   title "Requisitos del anfitrión"
   local bad=0
-  if command -v docker >/dev/null; then ok "docker: $(docker --version | cut -d, -f1)"; else fail "docker no está instalado"; return 1; fi
-  if docker info >/dev/null 2>&1; then ok "el servicio de Docker responde"
-  else fail "Docker no responde (¿servicio parado o el usuario no está en el grupo docker?)"; return 1; fi
+  if ! command -v docker >/dev/null; then
+    fail "docker no está instalado"
+    if ask_yes "¿Instalar Docker Engine ahora? Pedirá la contraseña de sudo"; then
+      install_docker || { fail "la instalación de Docker ha fallado"; return 1; }
+    else return 1; fi
+  fi
+  ok "docker: $(docker --version | cut -d, -f1)"
+  if ! docker info >/dev/null 2>&1; then
+    if ! sudo -n true 2>/dev/null && ! interactive; then fail "Docker no responde"; return 1; fi
+    if sudo docker info >/dev/null 2>&1; then
+      if ! id -nG "$USER" | grep -qw docker; then
+        fail "tu usuario no está en el grupo docker"
+        ask_yes "¿Añadirlo ahora?" && sudo usermod -aG docker "$USER"
+      else
+        fail "tu usuario ya está en el grupo docker, pero esta terminal aún no lo sabe"
+      fi
+      echo "         Ejecuta ${B}newgrp docker${N} (o abre otra terminal) y vuelve a lanzar ./lab.sh"
+      return 1
+    fi
+    fail "el servicio de Docker está parado"
+    if ask_yes "¿Arrancarlo ahora?"; then start_docker; sleep 2; fi
+    docker info >/dev/null 2>&1 || sudo docker info >/dev/null 2>&1 || { fail "Docker sigue sin responder"; return 1; }
+    docker info >/dev/null 2>&1 || { echo "         Ejecuta ${B}newgrp docker${N} y vuelve a lanzar ./lab.sh"; return 1; }
+  fi
+  ok "el servicio de Docker responde"
 
   local v; v=$($DC version --short 2>/dev/null | sed 's/^v//')
-  if [ -z "$v" ]; then fail "docker compose v2 no está disponible"; bad=1
+  if [ -z "$v" ] || [ "$(printf '%s\n2.17.0\n' "$v" | sort -V | head -1)" != "2.17.0" ]; then
+    fail "docker compose v2.17 o superior no está disponible${v:+ (hay $v)}"
+    if ask_yes "¿Instalar el plugin de Compose ahora? Pedirá la contraseña de sudo"; then
+      install_compose || fail "la instalación de Compose ha fallado"
+      v=$($DC version --short 2>/dev/null | sed 's/^v//')
+    fi
+  fi
+  if [ -z "$v" ]; then bad=1
   elif [ "$(printf '%s\n2.17.0\n' "$v" | sort -V | head -1)" = "2.17.0" ]; then ok "docker compose $v"
-  else fail "docker compose $v (se necesita 2.17 o superior)"; bad=1; fi
+  else bad=1; fi
 
   local mem; mem=$(awk '/MemTotal/ {printf "%d", $2/1024/1024}' /proc/meminfo 2>/dev/null)
   if [ "${mem:-0}" -ge 8 ]; then ok "RAM: ${mem} GB"; else warn "RAM: ${mem:-?} GB (se recomiendan 8 GB; el LLM irá lento o fallará)"; fi
