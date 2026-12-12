@@ -144,6 +144,10 @@ elegir_acelerador() {
         use_cpu; return 0
       fi
     fi
+    if ! docker image inspect "$OLLAMA_IMG" >/dev/null 2>&1; then
+      echo "  Descargando la imagen de Ollama (varios GB, solo la primera vez)..."
+      docker pull "$OLLAMA_IMG" || { fail "no se pudo descargar la imagen de Ollama"; use_cpu; return 0; }
+    fi
     echo "  Comprobando que un contenedor ve la GPU..."
     if docker run --rm --gpus all --entrypoint nvidia-smi "$OLLAMA_IMG" -L 2>/dev/null | grep -q GPU; then
       ok "Docker ve la GPU NVIDIA"; GPU=nvidia
