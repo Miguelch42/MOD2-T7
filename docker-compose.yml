@@ -262,6 +262,32 @@ services:
       dmz:
         ipv4_address: 172.25.0.100
 
+  # ----------------------------------------------- excelencia (opcional)
+  # Agente de pentesting con LLM: reconoce la DMZ y decide sus acciones con un
+  # modelo local. Perfil "excelencia": NO arranca con el laboratorio normal; se
+  # lanza bajo demanda desde el menú. Reutiliza la imagen del atacante (nmap,
+  # curl, ssh, python3). Está en la red llm para hablar con Ollama y en la dmz
+  # para atacar a los honeypots. Necesita un modelo mayor que el de 3b de los
+  # honeypots (por defecto qwen2.5:7b): pide una GPU con 8 GB o más.
+  pentester:
+    image: ibertex-attacker:local
+    container_name: ibertex-pentester
+    profiles: ["excelencia"]
+    depends_on:
+      - attacker          # garantiza que la imagen del atacante está construida
+    environment:
+      - OLLAMA_URL=http://ollama:11434
+      - AGENT_MODEL=${AGENT_MODEL:-qwen2.5:7b}
+      - AGENT_MAX_STEPS=${AGENT_MAX_STEPS:-12}
+    command: ["python3", "/opt/pentester/agent.py"]
+    volumes:
+      - ./pentester:/opt/pentester:ro
+      - ./results:/results
+    networks:
+      dmz:
+        ipv4_address: 172.25.0.101
+      llm: {}
+
 networks:
   dmz:
     name: ibertex-dmz

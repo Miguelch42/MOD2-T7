@@ -475,6 +475,39 @@ variabilidad() {
   in_attacker python3 /opt/ibertex/05_variability.py --last "$n"
 }
 
+# ------------------------------------------- excelencia: agente de pentesting
+agente() {
+  title "Excelencia: agente de pentesting con LLM (opcional)"
+  need_lab || return 1
+  local MODELO="${AGENT_MODEL:-qwen2.5:7b}"
+  echo "  Un agente con el modelo ${B}${MODELO}${N} reconoce la DMZ y decide sus"
+  echo "  acciones (escaneo, SSH, HTTP) contra los honeypots. Medimos si detecta"
+  echo "  que son trampas, cuántos pasos da y qué registran de él."
+  echo
+  warn "Requisitos: una GPU con 8 GB o más. La primera vez descarga el modelo (~4,7 GB)."
+  warn "Mientras corre, el modelo de los honeypots (3b) se moverá a CPU y irá más lento:"
+  warn "no mezcles esta prueba con las medidas de latencia del notable."
+  echo
+  ask_yes "¿Lanzar el agente ahora?" || { echo "  Cancelado."; return 0; }
+
+  echo "  Descargando/activando el modelo ${MODELO}..."
+  $DC exec -T ollama ollama pull "$MODELO" || { fail "no se pudo descargar $MODELO"; return 1; }
+
+  echo "  Lanzando el agente (hasta ${AGENT_MAX_STEPS:-12} pasos)..."
+  AGENT_MODEL="$MODELO" $DC --profile excelencia run --rm \
+    -e COLOR="$([ -t 1 ] && echo 1 || echo 0)" pentester || { fail "el agente terminó con error"; return 1; }
+
+  echo
+  echo "  ${B}Qué registraron los honeypots de este agente (172.25.0.101):${N}"
+  local d hits
+  for d in cowrie opencanary beelzebub galah; do
+    hits=$(grep -rho "172.25.0.101" "logs/$d" 2>/dev/null | wc -l | tr -d " ")
+    printf "    %-12s %s eventos\n" "$d" "${hits:-0}"
+  done
+  echo
+  ok "Sesión terminada. Transcripción y resumen en el results/agente_* más reciente."
+}
+
 # ------------------------------------------------------------------ 12 demo
 demo() {
   title "Demostración completa"
@@ -545,6 +578,9 @@ ${B}${C}
   ${B}Todo de una vez${N}
   12) Demostración completa (3 → 7 → 4 → 5 → 6 → 8)
 
+  ${B}Excelencia (opcional, GPU potente)${N}
+  16) Agente de pentesting con LLM contra los honeypots
+
   ${B}Gestión${N}
   13) Exportar evidencias (.tar.gz)
   14) Parar laboratorio
@@ -557,6 +593,7 @@ EOF
       4) escanear; pause ;;    5) interactuar; pause ;; 6) detecciones; pause ;;
       7) recursos; pause ;;    8) informe; pause ;;     9) sesion ;;
       10) logs_vivo ;;         11) variabilidad; pause ;; 12) demo; pause ;;
+      16) agente; pause ;;
       13) exportar; pause ;;   14) parar; pause ;;      15) reset_all; pause ;;
       0|q|Q) exit 0 ;;
     esac
@@ -574,6 +611,7 @@ case "${1:-}" in
   recursos)    recursos ;;
   informe)     informe ;;
   variabilidad) variabilidad ;;
+  agente)      agente ;;
   demo)        demo ;;
   exportar)    exportar ;;
   parar)       parar ;;
